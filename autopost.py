@@ -109,16 +109,19 @@ def load_state():
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return {
-                "initialized": data.get("initialized", True),
-                "used_categories": data.get("used_categories", []),
-                "posted_by_cat": data.get("posted_by_cat", {}),
-                "global_posted": data.get("global_posted", []),
-                "saved_posts": data.get("saved_posts", {})
-            }
+            saved_posts = data.get("saved_posts", {})
+            # Если база постов пуста (например, после неудачного первого запуска) — сканируем заново
+            if saved_posts:
+                return {
+                    "initialized": True,
+                    "used_categories": data.get("used_categories", []),
+                    "posted_by_cat": data.get("posted_by_cat", {}),
+                    "global_posted": data.get("global_posted", []),
+                    "saved_posts": saved_posts
+                }
 
-    print(f"Первый запуск: сканируем архив канала-источника @{SOURCE_CHANNEL}...")
-    posts_by_url, _ = scrape_channel_history(max_pages=150)
+    print(f"Сканируем полный архив канала-источника @{SOURCE_CHANNEL}...")
+    posts_by_url, _ = scrape_channel_history(max_pages=500)
     print(f"Найдено уникальных статей в @{SOURCE_CHANNEL}: {len(posts_by_url)}")
     return {
         "initialized": True,
