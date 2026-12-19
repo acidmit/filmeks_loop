@@ -2,7 +2,7 @@ name: Filmeks Hourly Autopost
 
 on:
   schedule:
-    - cron: '0 * * * *'
+    - cron: '11 * * * *'
   workflow_dispatch:
 
 jobs:
