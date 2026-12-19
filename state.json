@@ -2,7 +2,8 @@
   "initialized": true,
   "used_categories": [
     "Авторское и экспериментальное кино",
-    "Актёры и актрисы"
+    "Актёры и актрисы",
+    "Визуальный язык кино"
   ],
   "posted_by_cat": {
     "Авторское и экспериментальное кино": [
@@ -10,29 +11,33 @@
     ],
     "Актёры и актрисы": [
       "https://filmeks.ru/aktyory-i-aktrisy/kak-deniel-dej-lyuis-prevrashhaetsya-v-svoih-personazhej"
+    ],
+    "Визуальный язык кино": [
+      "https://filmeks.ru/vizualnyj-yazyk-kino/kak-postroenie-kadra-vliyaet-na-vospriyatie-filma"
     ]
   },
   "global_posted": [
-    "https://filmeks.ru/indie-experimental/kak-nezavisimye-filmy-otkryvayut-novye-zhenskie-golosa",
-    "https://filmeks.ru/motor/kino-i-skorost-zachem-geroyam-mashiny-kotorye-edut-bystree-syuzheta",
-    "https://filmeks.ru/vizualnyj-yazyk-kino/kak-zvukovoj-dizajn-menyaet-vospriyatie-filma",
-    "https://filmeks.ru/indie-experimental/chto-takoe-avtorskoe-kino-i-chem-ono-otlichaetsya-ot-gollivuda",
-    "https://filmeks.ru/aktyory-i-aktrisy/kak-deniel-dej-lyuis-prevrashhaetsya-v-svoih-personazhej",
     "https://filmeks.ru/food/pir-straha-kulinarnye-obrazy-v-horrore",
-    "https://filmeks.ru/kinodigest/dajdzhest-o-rossijskom-kinematografe",
-    "https://filmeks.ru/vizualnyj-yazyk-kino/kak-kino-vizualno-podchyorkivaet-zhenskuyu-silu",
-    "https://filmeks.ru/indie-experimental/kak-eksperimentalnye-rezhissyory-pereosmyslyayut-kosmos-i-futurizm",
     "https://filmeks.ru/podcast",
-    "https://filmeks.ru/aktyory-i-aktrisy/svetlana-hodchenkova-ot-rossijskoj-stseny-do-gollivudskih-ekranov",
-    "https://filmeks.ru/locations/goroda-v-kotoryh-geroini-nahodyat-sebya",
-    "https://filmeks.ru/kino-i-znanie/dokumentalistika-i-nauka-pochemu-doverie-zritelya-eto-otvetstvennost",
-    "https://filmeks.ru/istoriya-kinematografa/istoriya-spetseffektov-kak-sozdavalis-legendarnye-stseny",
-    "https://filmeks.ru/locations/dom-v-kotorom-zhivyot-strah-topos-horrora",
-    "https://filmeks.ru/zhanry-kino/razvitie-detektivnogo-zhanra",
-    "https://filmeks.ru/food/gotovyat-pravyat-mstyat-kuhnya-kak-territoriya-zhenskoj-sily-v-kino",
     "https://filmeks.ru/kino-i-obshhestvo/prestuplenie-i-nakazanie-kak-trillery-vliyayut-na-vospriyatie-zakona",
     "https://filmeks.ru/movie-memes/pechalno-no-fakt-otkuda-poyavilsya-mem-s-arnoldom-shvartseneggerom",
-    "https://filmeks.ru/aktyory-i-aktrisy/barbara-hershi-aktrisa-vne-vremeni-ot-poslednego-iskusheniya-hrista-do-chyornogo-lebedya"
+    "https://filmeks.ru/vizualnyj-yazyk-kino/kak-postroenie-kadra-vliyaet-na-vospriyatie-filma",
+    "https://filmeks.ru/istoriya-kinematografa/istoriya-spetseffektov-kak-sozdavalis-legendarnye-stseny",
+    "https://filmeks.ru/locations/dom-v-kotorom-zhivyot-strah-topos-horrora",
+    "https://filmeks.ru/food/gotovyat-pravyat-mstyat-kuhnya-kak-territoriya-zhenskoj-sily-v-kino",
+    "https://filmeks.ru/vizualnyj-yazyk-kino/kak-zvukovoj-dizajn-menyaet-vospriyatie-filma",
+    "https://filmeks.ru/indie-experimental/chto-takoe-avtorskoe-kino-i-chem-ono-otlichaetsya-ot-gollivuda",
+    "https://filmeks.ru/zhanry-kino/razvitie-detektivnogo-zhanra",
+    "https://filmeks.ru/locations/goroda-v-kotoryh-geroini-nahodyat-sebya",
+    "https://filmeks.ru/motor/kino-i-skorost-zachem-geroyam-mashiny-kotorye-edut-bystree-syuzheta",
+    "https://filmeks.ru/indie-experimental/kak-eksperimentalnye-rezhissyory-pereosmyslyayut-kosmos-i-futurizm",
+    "https://filmeks.ru/kino-i-znanie/dokumentalistika-i-nauka-pochemu-doverie-zritelya-eto-otvetstvennost",
+    "https://filmeks.ru/aktyory-i-aktrisy/kak-deniel-dej-lyuis-prevrashhaetsya-v-svoih-personazhej",
+    "https://filmeks.ru/aktyory-i-aktrisy/svetlana-hodchenkova-ot-rossijskoj-stseny-do-gollivudskih-ekranov",
+    "https://filmeks.ru/vizualnyj-yazyk-kino/kak-kino-vizualno-podchyorkivaet-zhenskuyu-silu",
+    "https://filmeks.ru/kinodigest/dajdzhest-o-rossijskom-kinematografe",
+    "https://filmeks.ru/aktyory-i-aktrisy/barbara-hershi-aktrisa-vne-vremeni-ot-poslednego-iskusheniya-hrista-do-chyornogo-lebedya",
+    "https://filmeks.ru/indie-experimental/kak-nezavisimye-filmy-otkryvayut-novye-zhenskie-golosa"
   ],
   "saved_posts": {
     "https://filmeks.ru/istoriya-kinematografa/istoriya-spetseffektov-kak-sozdavalis-legendarnye-stseny": "🎬 Магия без компьютера: как создавали спецэффекты до эпохи CGI.\nОт рисованной анимации и макетов до первых хромакеев и пиротехники. Исследуем, как кинематографисты прошлого творили чудеса, которые до сих пор поражают воображение.\n\n#ИсторияКинематографа #Спецэффекты #КиноИстория #ВизуальныеЭффекты #КлассикаКино",
