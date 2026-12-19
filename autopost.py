@@ -5,12 +5,16 @@ import time
 import requests
 from bs4 import BeautifulSoup
 
-BLOG_MAP_URL = "https://filmeks.ru" + "/karta-bloga/"
-SOURCE_CHANNEL = "filmeks"  # Канал-источник (https://t.me/filmeks)
+BLOG_MAP_URL = "https://filmeks." + "ru/karta-bloga/"
+SOURCE_CHANNEL = "filmeks"
 STATE_FILE = "state.json"
 
-TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
-CHAT_ID = os.environ["CHAT_ID"]  # Ваш канал для публикации (@username или -100...)
+TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
+CHAT_ID = os.environ["CHAT_ID"].strip()
+
+TG_API_BASE = "https://api." + "telegram.org/bot" + TELEGRAM_TOKEN
+TG_WEB_BASE = "https://t." + "me/s/" + SOURCE_CHANNEL
+AI_GATEWAY_URL = "https://text." + "pollinations.ai/"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
@@ -49,14 +53,13 @@ def extract_clean_post_text(msg_div):
     return result
 
 
-def scrape_channel_history(username, max_pages=150):
-    base_url = "https://t.me" + f"/s/{username}"
+def scrape_channel_history(max_pages=150):
     posts_by_url = {}
     recent_urls = []
     before_id = None
 
     for page in range(max_pages):
-        url = f"{base_url}?before={before_id}" if before_id else base_url
+        url = f"{TG_WEB_BASE}?before={before_id}" if before_id else TG_WEB_BASE
         try:
             resp = requests.get(url, headers=HEADERS, timeout=20)
             if not resp.ok:
@@ -115,7 +118,7 @@ def load_state():
             }
 
     print(f"Первый запуск: сканируем архив канала-источника @{SOURCE_CHANNEL}...")
-    posts_by_url, _ = scrape_channel_history(SOURCE_CHANNEL, max_pages=150)
+    posts_by_url, _ = scrape_channel_history(max_pages=150)
     print(f"Найдено уникальных статей в @{SOURCE_CHANNEL}: {len(posts_by_url)}")
     return {
         "initialized": True,
@@ -132,6 +135,7 @@ def save_state(state):
 
 
 def fetch_categories_and_articles():
+    print(f"Загружаем карту блога: {BLOG_MAP_URL}")
     resp = requests.get(BLOG_MAP_URL, headers=HEADERS, timeout=25)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
@@ -153,6 +157,7 @@ def fetch_categories_and_articles():
             if articles:
                 categories[cat_name] = list(reversed(articles))
 
+    print(f"Найдено рубрик на сайте: {len(categories)}")
     return categories
 
 
@@ -180,6 +185,7 @@ def get_article_details(url):
         if len(p.get_text(strip=True)) > 40
     ]
     full_text = "\n\n".join(paragraphs)[:3500]
+    print(f"Картинка статьи: {image_url}")
     return image_url, full_text, paragraphs
 
 
@@ -221,9 +227,8 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
 
     # Уровень 1: Бесплатный AI-шлюз
     try:
-        ai_url = "https://pollinations.ai" + "/"
         response = requests.post(
-            ai_url,
+            AI_GATEWAY_URL,
             headers={"Content-Type": "application/json"},
             json={
                 "messages": [{"role": "user", "content": prompt}],
@@ -235,17 +240,18 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
         if response.ok and len(response.text.strip()) > 100:
             clean_text = response.text.strip()
             clean_text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", clean_text)
+            print("Текст сгенерирован через AI-шлюз.")
             return ensure_mandatory_hashtags(clean_text, cat_name)
     except Exception as e:
-        print(f"AI-шлюз недоступен ({e}), берем текст из архива @{SOURCE_CHANNEL}...")
+        print(f"AI-шлюз недоступен ({e}), проверяем архив @{SOURCE_CHANNEL}...")
 
-    # Уровень 2: Готовый текст поста из канала @filmeks для этой статьи
+    # Уровень 2: Готовый текст поста из канала @filmeks
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 50:
         print(f"Найден готовый текст поста в архиве @{SOURCE_CHANNEL}, используем его.")
         return ensure_mandatory_hashtags(archived_text, cat_name)
 
-    # Уровень 3: Первый содержательный абзац со страницы статьи
+    # Уровень 3: Первый абзац со страницы статьи
     print("Поста в архиве нет, берем первый абзац из статьи.")
     first_para = paragraphs[0] if paragraphs else text[:500]
     if len(first_para) > 520:
@@ -277,9 +283,8 @@ def trim_caption(text, link_footer, max_len=1020):
 
 
 def send_to_telegram(caption, image_url):
-    tg_base = "https://telegram.org" + f"/bot{TELEGRAM_TOKEN}"
     if image_url:
-        tg_url = f"{tg_base}/sendPhoto"
+        tg_url = f"{TG_API_BASE}/sendPhoto"
         res = requests.post(
             tg_url,
             data={
@@ -291,7 +296,9 @@ def send_to_telegram(caption, image_url):
             timeout=25
         )
         if res.ok:
+            print("Фото с подписью отправлено по прямой ссылке.")
             return
+        print(f"Отправка фото по ссылке не удалась ({res.status_code}: {res.text}), пробуем загрузить файлом...")
 
         try:
             img_resp = requests.get(image_url, headers=HEADERS, timeout=20)
@@ -308,12 +315,14 @@ def send_to_telegram(caption, image_url):
                     timeout=30
                 )
                 if res_file.ok:
+                    print("Фото с подписью успешно загружено файлом.")
                     return
+                print(f"Ошибка загрузки фото файлом ({res_file.status_code}: {res_file.text})")
         except Exception as e:
-            print(f"Ошибка загрузки файла картинки: {e}")
+            print(f"Ошибка скачивания картинки: {e}")
 
-    tg_msg_url = f"{tg_base}/sendMessage"
-    requests.post(
+    tg_msg_url = f"{TG_API_BASE}/sendMessage"
+    res_msg = requests.post(
         tg_msg_url,
         data={
             "chat_id": CHAT_ID,
@@ -321,7 +330,10 @@ def send_to_telegram(caption, image_url):
             "parse_mode": "HTML"
         },
         timeout=20
-    ).raise_for_status()
+    )
+    if not res_msg.ok:
+        raise RuntimeError(f"Ошибка отправки в Telegram ({res_msg.status_code}): {res_msg.text}")
+    print("Текстовый пост отправлен в Telegram.")
 
 
 def main():
@@ -335,8 +347,7 @@ def main():
     global_posted = set(state.get("global_posted", []))
     saved_posts = state.get("saved_posts", {})
 
-    # Подтягиваем свежие тексты постов из @filmeks в запасной архив
-    recent_posts, _ = scrape_channel_history(SOURCE_CHANNEL, max_pages=2)
+    recent_posts, _ = scrape_channel_history(max_pages=2)
     for u, txt in recent_posts.items():
         if txt and u not in saved_posts:
             saved_posts[u] = txt
@@ -387,7 +398,7 @@ def main():
     state["global_posted"] = list(global_posted)
     state["saved_posts"] = saved_posts
     save_state(state)
-    print("Успешно опубликовано и сохранено.")
+    print("Успешно опубликовано и сохранено в state.json.")
 
 
 if __name__ == "__main__":
