@@ -2,7 +2,8 @@
   "initialized": true,
   "used_categories": [
     "Авторское и экспериментальное кино",
-    "Актёры и актрисы"
+    "Актёры и актрисы",
+    "Визуальный язык кино"
   ],
   "posted_by_cat": {
     "Авторское и экспериментальное кино": [
@@ -10,11 +11,15 @@
     ],
     "Актёры и актрисы": [
       "https://filmeks.ru/aktyory-i-aktrisy/kak-deniel-dej-lyuis-prevrashhaetsya-v-svoih-personazhej"
+    ],
+    "Визуальный язык кино": [
+      "https://filmeks.ru/vizualnyj-yazyk-kino/kak-postroenie-kadra-vliyaet-na-vospriyatie-filma"
     ]
   },
   "global_posted": [
     "https://filmeks.ru/aktyory-i-aktrisy/kak-deniel-dej-lyuis-prevrashhaetsya-v-svoih-personazhej",
-    "https://filmeks.ru/indie-experimental/chto-takoe-avtorskoe-kino-i-chem-ono-otlichaetsya-ot-gollivuda"
+    "https://filmeks.ru/indie-experimental/chto-takoe-avtorskoe-kino-i-chem-ono-otlichaetsya-ot-gollivuda",
+    "https://filmeks.ru/vizualnyj-yazyk-kino/kak-postroenie-kadra-vliyaet-na-vospriyatie-filma"
   ],
   "saved_posts": {
     "https://filmeks.ru/locations/parizh-kak-personazh-ot-ameli-do-skromnogo-obayaniya-burzhuazii": "Париж в кино бывает очень разным. У Жан-Пьера Жёне он превращается в сказочный мир деталей, случайностей и причудливых историй. У Луиса Бунюэля — в пространство социальных условностей, абсурда и скрытых противоречий.\n\nГород на экране — не просто фон для событий. Его архитектура, улицы и атмосфера способны задавать настроение и влиять на восприятие истории. Исследуем, каким Париж становится в руках разных режиссёров.\n\n#Filmeks #ГеографияВКино #Париж #Амели #Киноискусство",
