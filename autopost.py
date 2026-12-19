@@ -25,16 +25,13 @@ HEADERS = {
     "Referer": f"{SITE_BASE}/"
 }
 
-
 def normalize_url(url):
     return url.split("?")[0].split("#")[0].rstrip("/")
-
 
 def category_to_hashtag(cat_name):
     words = re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", cat_name.lower())
     snake = "_".join(words)
     return f"#{snake}" if snake else ""
-
 
 def extract_clean_post_text(msg_div):
     text_div = msg_div.find("div", class_="tgme_widget_message_text")
@@ -45,18 +42,17 @@ def extract_clean_post_text(msg_div):
         br.replace_with("\n")
 
     raw_text = text_div.get_text()
-    lines = [line.strip() for line in raw_text.splitlines()]
+    lines = [line.strip().lstrip("\u2060") for line in raw_text.splitlines()]
 
     cleaned_lines = []
     for line in lines:
-        if "filmeks.ru" in line.lower() or "читать статью" in line.lower():
+        if "filmeks.ru" in line.lower() or "читать статью" in line.lower() or "слушать" in line.lower():
             continue
         cleaned_lines.append(line)
 
     result = "\n".join(cleaned_lines).strip()
     result = re.sub(r"\n{3,}", "\n\n", result)
     return result
-
 
 def scrape_channel_history(max_pages=150):
     posts_by_url = {}
@@ -108,7 +104,6 @@ def scrape_channel_history(max_pages=150):
 
     return posts_by_url, recent_urls
 
-
 def load_state():
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
@@ -134,14 +129,11 @@ def load_state():
         "saved_posts": posts_by_url
     }
 
-
 def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
 
-
 def fetch_categories_and_articles():
-    print(f"Загружаем карту блога: {BLOG_MAP_URL}", flush=True)
     resp = requests.get(BLOG_MAP_URL, headers=HEADERS, timeout=15)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
@@ -163,9 +155,7 @@ def fetch_categories_and_articles():
             if articles:
                 categories[cat_name] = list(reversed(articles))
 
-    print(f"Найдено рубрик на сайте: {len(categories)}", flush=True)
     return categories
-
 
 def clean_paragraphs(raw_paragraphs):
     bad_phrases = [
@@ -183,7 +173,6 @@ def clean_paragraphs(raw_paragraphs):
             continue
         cleaned.append(txt)
     return cleaned
-
 
 def get_article_via_wp_api(url):
     slug = url.rstrip("/").split("/")[-1]
@@ -218,18 +207,13 @@ def get_article_via_wp_api(url):
         raw_p = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
         paragraphs = clean_paragraphs(raw_p)
         full_text = "\n\n".join(paragraphs)[:3500]
-        if paragraphs:
-            print("Данные статьи получены через WordPress API.", flush=True)
         return image_url, full_text, paragraphs
-    except Exception as e:
-        print(f"WP API недоступен ({e}), парсим HTML...", flush=True)
+    except Exception:
         return None, "", []
-
 
 def get_article_details(url):
     image_url, full_text, paragraphs = get_article_via_wp_api(url)
     if paragraphs:
-        print(f"Картинка статьи (API): {image_url}", flush=True)
         return image_url, full_text, paragraphs
 
     resp = requests.get(url, headers=HEADERS, timeout=15)
@@ -259,9 +243,39 @@ def get_article_details(url):
     raw_p = [p.get_text(" ", strip=True) for p in content_area.find_all("p")]
     paragraphs = clean_paragraphs(raw_p)
     full_text = "\n\n".join(paragraphs)[:3500]
-    print(f"Картинка статьи (HTML): {image_url}", flush=True)
     return image_url, full_text, paragraphs
 
+def polish_archived_text(archived_text, title):
+    """Адаптирует текст из архива подкаста под формат статьи и поднимает заголовок наверх."""
+    lines = [l.strip().lstrip("\u2060") for l in archived_text.splitlines() if l.strip()]
+
+    # Убираем дубль заголовка в конце (перед хэштегами) и старую строку хэштегов
+    body_lines = []
+    title_clean = re.sub(r"[^\w\s]", "", title.lower()).strip()
+    for line in lines:
+        if line.startswith("#"):
+            continue
+        line_clean = re.sub(r"[^\w\s]", "", line.lower()).strip()
+        if line_clean == title_clean:
+            continue
+        body_lines.append(line)
+
+    body = "\n\n".join(body_lines)
+    # Адаптируем подкаст-лексику под статью
+    replacements = [
+        (r"\bВ этом эпизоде\b", "В этой статье"),
+        (r"\bв этом эпизоде\b", "в этой статье"),
+        (r"\bЭпизод будет полезен\b", "Материал будет полезен"),
+        (r"\bэпизод будет полезен\b", "материал будет полезен"),
+        (r"\bВ выпуске\b", "В разборе"),
+        (r"\bв выпуске\b", "в разборе"),
+    ]
+    for pattern, repl in replacements:
+        body = re.sub(pattern, repl, body)
+
+    if title.lower() not in body[:len(title) + 20].lower():
+        return f"🎬 <b>{title}</b>\n\n{body}"
+    return body
 
 def ensure_mandatory_hashtags(text, cat_name):
     cat_tag = category_to_hashtag(cat_name)
@@ -269,18 +283,22 @@ def ensure_mandatory_hashtags(text, cat_name):
     if cat_tag:
         mandatory.append(cat_tag)
 
-    missing = [tag for tag in mandatory if tag not in text.lower()]
-    if not missing:
-        return text
-
-    prefix = " ".join(missing)
     lines = text.splitlines()
+    existing_tags = []
     if lines and lines[-1].strip().startswith("#"):
-        lines[-1] = f"{prefix} {lines[-1].strip()}"
-        return "\n".join(lines)
+        existing_tags = lines[-1].strip().split()
+        body = "\n".join(lines[:-1]).strip()
+    else:
+        body = text.strip()
 
-    return f"{text}\n\n{prefix}"
+    final_tags = []
+    for t in mandatory + existing_tags + ["#кино", "#разбор"]:
+        if t.lower() not in [x.lower() for x in final_tags]:
+            final_tags.append(t)
+        if len(final_tags) >= 4:
+            break
 
+    return f"{body}\n\n{' '.join(final_tags)}"
 
 def is_valid_ai_response(text):
     if not text or len(text) < 120:
@@ -288,7 +306,6 @@ def is_valid_ai_response(text):
     bad_markers = ["pollinations", "sponsor", "discord.gg", "error", "rate limit", "<!doctype", "<html"]
     lower = text.lower()
     return not any(m in lower for m in bad_markers)
-
 
 def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
     cat_tag = category_to_hashtag(cat_name)
@@ -301,15 +318,14 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
         f"1. Первая строка: цепляющий заголовок с 1 подходящим эмодзи в теге <b>...</b>.\n"
         f"2. Далее 2 коротких динамичных абзаца без спойлеров.\n"
         f"3. В конце 1 короткий вопрос читателям по теме поста.\n"
-        f"4. Последняя строка: обязательные хэштеги #filmeks {cat_tag} и еще 2-3 тематических хэштега на русском (фильм, режиссер, жанр).\n"
+        f"4. Последняя строка: обязательные хэштеги #filmeks {cat_tag} и еще 2 тематических хэштега на русском.\n"
         f"5. Длина строго от 450 до 650 символов с пробелами.\n"
         f"6. Используй только HTML-теги <b> и <i>, никакого Markdown.\n"
         f"7. Не добавляй ссылку на сайт — она прикрепится автоматически."
     )
 
-    # Уровень 1: Бесплатный AI-шлюз (жесткий тайм-аут 12 секунд, чтобы не виснуть)
+    # Уровень 1: Бесплатный AI-шлюз
     try:
-        print("Запрашиваем AI-шлюз...", flush=True)
         response = requests.post(
             AI_GATEWAY_URL,
             headers={"Content-Type": "application/json"},
@@ -324,27 +340,22 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
             clean_text = response.text.strip()
             if is_valid_ai_response(clean_text):
                 clean_text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", clean_text)
-                print("Текст сгенерирован через AI-шлюз.", flush=True)
                 return ensure_mandatory_hashtags(clean_text, cat_name)
-            else:
-                print("AI-шлюз вернул некорректный ответ, берем резерв.", flush=True)
-    except Exception as e:
-        print(f"AI-шлюз не ответил за 12 сек ({e}), берем резерв...", flush=True)
+    except Exception:
+        pass
 
-    # Уровень 2: Готовый текст поста из канала @filmeks
+    # Уровень 2: Очищенный текст из архива канала @filmeks
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 80:
-        print(f"Найден готовый текст поста в архиве @{SOURCE_CHANNEL}, используем его.", flush=True)
-        return ensure_mandatory_hashtags(archived_text, cat_name)
+        polished = polish_archived_text(archived_text, title)
+        return ensure_mandatory_hashtags(polished, cat_name)
 
     # Уровень 3: Первые два абзаца со страницы статьи
-    print("Поста в архиве нет, берем первые абзацы статьи.", flush=True)
     excerpt = "\n\n".join(paragraphs[:2]) if paragraphs else text[:550]
     if len(excerpt) > 620:
         excerpt = excerpt[:617].rsplit(" ", 1)[0] + "..."
     base_post = f"🎬 <b>{title}</b>\n\n{excerpt}"
     return ensure_mandatory_hashtags(base_post, cat_name)
-
 
 def trim_caption(text, link_footer, max_len=1020):
     available = max_len - len(link_footer)
@@ -367,7 +378,6 @@ def trim_caption(text, link_footer, max_len=1020):
     trimmed = text[:available - 3].rsplit(" ", 1)[0] + "..."
     return trimmed + link_footer
 
-
 def send_to_telegram(caption, image_url):
     if image_url:
         tg_url = f"{TG_API_BASE}/sendPhoto"
@@ -382,9 +392,7 @@ def send_to_telegram(caption, image_url):
             timeout=15
         )
         if res.ok:
-            print("Фото с подписью отправлено по прямой ссылке.", flush=True)
             return
-        print(f"Отправка фото по ссылке не удалась ({res.status_code}), загружаем файлом...", flush=True)
 
         try:
             img_resp = requests.get(image_url, headers=HEADERS, timeout=15)
@@ -401,10 +409,9 @@ def send_to_telegram(caption, image_url):
                     timeout=25
                 )
                 if res_file.ok:
-                    print("Фото с подписью успешно загружено файлом.", flush=True)
                     return
-        except Exception as e:
-            print(f"Ошибка скачивания картинки: {e}", flush=True)
+        except Exception:
+            pass
 
     tg_msg_url = f"{TG_API_BASE}/sendMessage"
     res_msg = requests.post(
@@ -418,8 +425,6 @@ def send_to_telegram(caption, image_url):
     )
     if not res_msg.ok:
         raise RuntimeError(f"Ошибка отправки в Telegram ({res_msg.status_code}): {res_msg.text}")
-    print("Текстовый пост отправлен в Telegram.", flush=True)
-
 
 def main():
     categories = fetch_categories_and_articles()
@@ -441,7 +446,6 @@ def main():
     available_cats = [c for c in all_cat_names if c not in used_categories]
 
     if not available_cats:
-        print("Все рубрики прошли круг. Сбрасываем очередь разделов.", flush=True)
         used_categories = []
         available_cats = all_cat_names
 
@@ -455,7 +459,6 @@ def main():
     ]
 
     if not unposted:
-        print(f"В рубрике '{selected_cat}' все статьи уже выходили. Начинаем раздел с начала.", flush=True)
         posted_by_cat[selected_cat] = []
         cat_urls = {a["url"] for a in cat_articles}
         global_posted -= cat_urls
@@ -483,8 +486,7 @@ def main():
     state["global_posted"] = list(global_posted)
     state["saved_posts"] = saved_posts
     save_state(state)
-    print("Успешно опубликовано и сохранено в state.json.", flush=True)
-
+    print("Успешно опубликовано и сохранено.", flush=True)
 
 if __name__ == "__main__":
     main()
