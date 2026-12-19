@@ -6,18 +6,15 @@ import requests
 from bs4 import BeautifulSoup
 
 BLOG_MAP_URL = "https://filmeks.ru" + "/karta-bloga/"
+SOURCE_CHANNEL = "filmeks"  # Канал-источник (https://t.me/filmeks)
 STATE_FILE = "state.json"
 
 TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
-CHAT_ID = os.environ["CHAT_ID"]
+CHAT_ID = os.environ["CHAT_ID"]  # Ваш канал для публикации (@username или -100...)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 }
-
-
-def get_channel_username():
-    return CHAT_ID.lstrip("@").strip()
 
 
 def normalize_url(url):
@@ -105,7 +102,7 @@ def scrape_channel_history(username, max_pages=150):
     return posts_by_url, recent_urls
 
 
-def load_state(username):
+def load_state():
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -117,14 +114,14 @@ def load_state(username):
                 "saved_posts": data.get("saved_posts", {})
             }
 
-    print(f"Первый запуск: сканируем историю канала @{username}...")
-    posts_by_url, _ = scrape_channel_history(username, max_pages=150)
-    print(f"Найдено уникальных статей в истории канала: {len(posts_by_url)}")
+    print(f"Первый запуск: сканируем архив канала-источника @{SOURCE_CHANNEL}...")
+    posts_by_url, _ = scrape_channel_history(SOURCE_CHANNEL, max_pages=150)
+    print(f"Найдено уникальных статей в @{SOURCE_CHANNEL}: {len(posts_by_url)}")
     return {
         "initialized": True,
         "used_categories": [],
         "posted_by_cat": {},
-        "global_posted": list(posts_by_url.keys()),
+        "global_posted": [],
         "saved_posts": posts_by_url
     }
 
@@ -222,6 +219,7 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
         f"7. Не добавляй ссылку на сайт — она прикрепится автоматически."
     )
 
+    # Уровень 1: Бесплатный AI-шлюз
     try:
         ai_url = "https://pollinations.ai" + "/"
         response = requests.post(
@@ -239,13 +237,15 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
             clean_text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", clean_text)
             return ensure_mandatory_hashtags(clean_text, cat_name)
     except Exception as e:
-        print(f"AI-шлюз недоступен ({e}), проверяем архив канала...")
+        print(f"AI-шлюз недоступен ({e}), берем текст из архива @{SOURCE_CHANNEL}...")
 
+    # Уровень 2: Готовый текст поста из канала @filmeks для этой статьи
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 50:
-        print("Найден готовый текст поста в архиве канала, используем его.")
+        print(f"Найден готовый текст поста в архиве @{SOURCE_CHANNEL}, используем его.")
         return ensure_mandatory_hashtags(archived_text, cat_name)
 
+    # Уровень 3: Первый содержательный абзац со страницы статьи
     print("Поста в архиве нет, берем первый абзац из статьи.")
     first_para = paragraphs[0] if paragraphs else text[:500]
     if len(first_para) > 520:
@@ -325,19 +325,18 @@ def send_to_telegram(caption, image_url):
 
 
 def main():
-    username = get_channel_username()
     categories = fetch_categories_and_articles()
     if not categories:
         raise RuntimeError("Не удалось получить список рубрик с карты блога.")
 
-    state = load_state(username)
+    state = load_state()
     used_categories = state["used_categories"]
     posted_by_cat = state["posted_by_cat"]
     global_posted = set(state.get("global_posted", []))
     saved_posts = state.get("saved_posts", {})
 
-    recent_posts, recent_urls = scrape_channel_history(username, max_pages=2)
-    global_posted.update(recent_urls)
+    # Подтягиваем свежие тексты постов из @filmeks в запасной архив
+    recent_posts, _ = scrape_channel_history(SOURCE_CHANNEL, max_pages=2)
     for u, txt in recent_posts.items():
         if txt and u not in saved_posts:
             saved_posts[u] = txt
@@ -360,7 +359,7 @@ def main():
     ]
 
     if not unposted:
-        print(f"В рубрике '{selected_cat}' все статьи уже выходили. Начинаем раздел с начала.")
+        print(f"В рубрике '{selected_cat}' все статьи уже выходили в вашем канале. Начинаем раздел с начала.")
         posted_by_cat[selected_cat] = []
         cat_urls = {a["url"] for a in cat_articles}
         global_posted -= cat_urls
@@ -378,9 +377,6 @@ def main():
     final_caption = trim_caption(post_body, footer)
 
     send_to_telegram(final_caption, image_url)
-
-    if post_body:
-        saved_posts[article["url"]] = post_body
 
     used_categories.append(selected_cat)
     posted_by_cat.setdefault(selected_cat, []).append(article["url"])
