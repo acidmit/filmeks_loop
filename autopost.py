@@ -28,10 +28,10 @@ HEADERS = {
 def normalize_url(url):
     return url.split("?")[0].split("#")[0].rstrip("/")
 
-def category_to_hashtag(cat_name):
-    words = re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", cat_name.lower())
+def text_to_hashtag(raw_text):
+    words = re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", raw_text.lower())
     snake = "_".join(words)
-    return f"#{snake}" if snake else ""
+    return f"#{snake}" if snake and len(snake) > 2 else ""
 
 def extract_clean_post_text(msg_div):
     text_div = msg_div.find("div", class_="tgme_widget_message_text")
@@ -120,7 +120,6 @@ def load_state():
 
     print(f"Сканируем архив канала-источника @{SOURCE_CHANNEL}...", flush=True)
     posts_by_url, _ = scrape_channel_history(max_pages=150)
-    print(f"Найдено уникальных статей в @{SOURCE_CHANNEL}: {len(posts_by_url)}", flush=True)
     return {
         "initialized": True,
         "used_categories": [],
@@ -177,24 +176,35 @@ def clean_paragraphs(raw_paragraphs):
 def get_article_via_wp_api(url):
     slug = url.rstrip("/").split("/")[-1]
     if not slug:
-        return None, "", []
+        return None, "", [], []
 
     try:
         api_url = f"{WP_API_POSTS}?slug={slug}&_embed=1"
         resp = requests.get(api_url, headers=HEADERS, timeout=15)
         if not resp.ok:
-            return None, "", []
+            return None, "", [], []
         items = resp.json()
         if not items:
-            return None, "", []
+            return None, "", [], []
 
         post = items[0]
         image_url = None
+        wp_tags = []
 
         embedded = post.get("_embedded", {})
         media_list = embedded.get("wp:featuredmedia", [])
         if media_list and isinstance(media_list, list):
             image_url = media_list[0].get("source_url")
+
+        # Извлекаем реальные метки (post_tag) статьи с сайта
+        terms_groups = embedded.get("wp:term", [])
+        for group in terms_groups:
+            if isinstance(group, list):
+                for term in group:
+                    if term.get("taxonomy") == "post_tag" and term.get("name"):
+                        tag_hash = text_to_hashtag(term["name"])
+                        if tag_hash:
+                            wp_tags.append(tag_hash)
 
         content_html = post.get("content", {}).get("rendered", "")
         soup = BeautifulSoup(content_html, "html.parser")
@@ -207,14 +217,14 @@ def get_article_via_wp_api(url):
         raw_p = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
         paragraphs = clean_paragraphs(raw_p)
         full_text = "\n\n".join(paragraphs)[:3500]
-        return image_url, full_text, paragraphs
+        return image_url, full_text, paragraphs, wp_tags
     except Exception:
-        return None, "", []
+        return None, "", [], []
 
 def get_article_details(url):
-    image_url, full_text, paragraphs = get_article_via_wp_api(url)
+    image_url, full_text, paragraphs, wp_tags = get_article_via_wp_api(url)
     if paragraphs:
-        return image_url, full_text, paragraphs
+        return image_url, full_text, paragraphs, wp_tags
 
     resp = requests.get(url, headers=HEADERS, timeout=15)
     resp.raise_for_status()
@@ -224,6 +234,12 @@ def get_article_details(url):
         og_img = soup.find("meta", property="og:image")
         if og_img and og_img.get("content"):
             image_url = og_img["content"]
+
+    # Собираем метки со страницы, если WP API не отдал
+    for a in soup.find_all("a", rel="tag"):
+        tag_hash = text_to_hashtag(a.get_text(strip=True))
+        if tag_hash and tag_hash not in wp_tags:
+            wp_tags.append(tag_hash)
 
     content_area = (
         soup.find("div", class_=re.compile(r"entry-content|post-content|article-content|single-content"))
@@ -243,15 +259,13 @@ def get_article_details(url):
     raw_p = [p.get_text(" ", strip=True) for p in content_area.find_all("p")]
     paragraphs = clean_paragraphs(raw_p)
     full_text = "\n\n".join(paragraphs)[:3500]
-    return image_url, full_text, paragraphs
+    return image_url, full_text, paragraphs, wp_tags
 
 def polish_archived_text(archived_text, title):
-    """Адаптирует текст из архива подкаста под формат статьи и поднимает заголовок наверх."""
     lines = [l.strip().lstrip("\u2060") for l in archived_text.splitlines() if l.strip()]
-
-    # Убираем дубль заголовка в конце (перед хэштегами) и старую строку хэштегов
     body_lines = []
     title_clean = re.sub(r"[^\w\s]", "", title.lower()).strip()
+
     for line in lines:
         if line.startswith("#"):
             continue
@@ -261,7 +275,6 @@ def polish_archived_text(archived_text, title):
         body_lines.append(line)
 
     body = "\n\n".join(body_lines)
-    # Адаптируем подкаст-лексику под статью
     replacements = [
         (r"\bВ этом эпизоде\b", "В этой статье"),
         (r"\bв этом эпизоде\b", "в этой статье"),
@@ -277,25 +290,41 @@ def polish_archived_text(archived_text, title):
         return f"🎬 <b>{title}</b>\n\n{body}"
     return body
 
-def ensure_mandatory_hashtags(text, cat_name):
-    cat_tag = category_to_hashtag(cat_name)
+def extract_topic_tags_from_title(title):
+    """Запасной генератор тематических тегов из названий в кавычках или имен в заголовке."""
+    tags = []
+    # Ищем названия фильмов в кавычках «...»
+    quoted = re.findall(r"«([^»]+)»", title)
+    for q in quoted:
+        h = text_to_hashtag(q)
+        if h:
+            tags.append(h)
+    return tags
+
+def build_hashtags_line(text, cat_name, wp_tags, title):
+    """Собирает теги строго в порядке: #filmeks #название_рубрики + тематические теги статьи."""
+    cat_tag = text_to_hashtag(cat_name)
     mandatory = ["#filmeks"]
     if cat_tag:
         mandatory.append(cat_tag)
 
     lines = text.splitlines()
-    existing_tags = []
+    ai_tags = []
     if lines and lines[-1].strip().startswith("#"):
-        existing_tags = lines[-1].strip().split()
+        ai_tags = [t.lower() for t in lines[-1].strip().split() if t.startswith("#")]
         body = "\n".join(lines[:-1]).strip()
     else:
         body = text.strip()
 
-    final_tags = []
-    for t in mandatory + existing_tags + ["#кино", "#разбор"]:
-        if t.lower() not in [x.lower() for x in final_tags]:
-            final_tags.append(t)
-        if len(final_tags) >= 4:
+    # Приоритет тематических тегов: 1) метки с сайта 2) теги от нейросети 3) названия из заголовка
+    topic_candidates = wp_tags + ai_tags + extract_topic_tags_from_title(title)
+
+    final_tags = list(mandatory)
+    for t in topic_candidates:
+        clean_t = re.sub(r"[^\w#]", "", t.lower())
+        if len(clean_t) > 3 and clean_t not in final_tags:
+            final_tags.append(clean_t)
+        if len(final_tags) >= 5:
             break
 
     return f"{body}\n\n{' '.join(final_tags)}"
@@ -307,8 +336,9 @@ def is_valid_ai_response(text):
     lower = text.lower()
     return not any(m in lower for m in bad_markers)
 
-def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
-    cat_tag = category_to_hashtag(cat_name)
+def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
+    cat_tag = text_to_hashtag(cat_name)
+    tags_hint = ", ".join(wp_tags[:4]) if wp_tags else "подбери по названию фильма, режиссёру или актёрам"
     prompt = (
         f"Ты автор Telegram-канала о кино Filmeks. Напиши живую, увлекательную подводку к статье.\n"
         f"Рубрика: {cat_name}\n"
@@ -318,13 +348,12 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
         f"1. Первая строка: цепляющий заголовок с 1 подходящим эмодзи в теге <b>...</b>.\n"
         f"2. Далее 2 коротких динамичных абзаца без спойлеров.\n"
         f"3. В конце 1 короткий вопрос читателям по теме поста.\n"
-        f"4. Последняя строка: обязательные хэштеги #filmeks {cat_tag} и еще 2 тематических хэштега на русском.\n"
+        f"4. Последняя строка: обязательные хэштеги #filmeks {cat_tag} и 2-3 узких тематических хэштега строго по теме этой статьи ({tags_hint}). Не используй общие слова вроде #кино или #разбор.\n"
         f"5. Длина строго от 450 до 650 символов с пробелами.\n"
         f"6. Используй только HTML-теги <b> и <i>, никакого Markdown.\n"
         f"7. Не добавляй ссылку на сайт — она прикрепится автоматически."
     )
 
-    # Уровень 1: Бесплатный AI-шлюз
     try:
         response = requests.post(
             AI_GATEWAY_URL,
@@ -340,22 +369,20 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts):
             clean_text = response.text.strip()
             if is_valid_ai_response(clean_text):
                 clean_text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", clean_text)
-                return ensure_mandatory_hashtags(clean_text, cat_name)
+                return build_hashtags_line(clean_text, cat_name, wp_tags, title)
     except Exception:
         pass
 
-    # Уровень 2: Очищенный текст из архива канала @filmeks
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 80:
         polished = polish_archived_text(archived_text, title)
-        return ensure_mandatory_hashtags(polished, cat_name)
+        return build_hashtags_line(polished, cat_name, wp_tags, title)
 
-    # Уровень 3: Первые два абзаца со страницы статьи
     excerpt = "\n\n".join(paragraphs[:2]) if paragraphs else text[:550]
     if len(excerpt) > 620:
         excerpt = excerpt[:617].rsplit(" ", 1)[0] + "..."
     base_post = f"🎬 <b>{title}</b>\n\n{excerpt}"
-    return ensure_mandatory_hashtags(base_post, cat_name)
+    return build_hashtags_line(base_post, cat_name, wp_tags, title)
 
 def trim_caption(text, link_footer, max_len=1020):
     available = max_len - len(link_footer)
@@ -467,9 +494,9 @@ def main():
     article = unposted[0]
     print(f"Выбрана рубрика: [{selected_cat}] | Статья: {article['title']}", flush=True)
 
-    image_url, full_text, paragraphs = get_article_details(article["url"])
+    image_url, full_text, paragraphs, wp_tags = get_article_details(article["url"])
     post_body = generate_post(
-        article["title"], article["url"], full_text, paragraphs, selected_cat, saved_posts
+        article["title"], article["url"], full_text, paragraphs, selected_cat, saved_posts, wp_tags
     )
 
     footer = f'\n\n👉 <a href="{article["url"]}">Читать статью на Filmeks.ru</a>'
