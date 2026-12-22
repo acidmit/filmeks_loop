@@ -34,7 +34,7 @@ jobs:
           git add state.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "Update queue state" && git push)
 
-      - name: Wait 1 hour for next post
+      - name: Wait 2 hours for next post
         if: always()
         run: sleep 7200
 
