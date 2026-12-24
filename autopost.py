@@ -13,20 +13,13 @@ WP_API_POSTS = f"{SITE_BASE}/wp-json/wp/v2/posts"
 SOURCE_CHANNEL = "filmeks"
 STATE_FILE = "state.json"
 
-# Обязательные секреты Telegram
 TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
 CHAT_ID = os.environ["CHAT_ID"].strip()
-
-# Бесплатные ИИ-провайдеры (можно добавить один, два или все три в GitHub Secrets)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
-OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
 
-# Опциональные секреты для ВКонтакте (постинг со ссылкой и обложкой)
 VK_GROUP_ID = os.environ.get("VK_GROUP_ID", "").strip().lstrip("-")
 VK_ACCESS_TOKEN = os.environ.get("VK_ACCESS_TOKEN", "").strip()
 
-# Опциональные секреты для Одноклассников (постинг со ссылкой-карточкой)
 OK_GROUP_ID = os.environ.get("OK_GROUP_ID", "").strip()
 OK_APP_KEY = os.environ.get("OK_APP_KEY", "").strip()
 OK_SECRET_KEY = os.environ.get("OK_SECRET_KEY", "").strip()
@@ -34,7 +27,10 @@ OK_ACCESS_TOKEN = os.environ.get("OK_ACCESS_TOKEN", "").strip()
 
 TG_API_BASE = "https://api." + "telegram.org/bot" + TELEGRAM_TOKEN
 TG_WEB_BASE = "https://t." + "me/s/" + SOURCE_CHANNEL
+GEMINI_API_HOST = "https://generativelanguage." + "googleapis.com"
 AI_GATEWAY_URL = "https://text." + "pollinations.ai/"
+VK_API_HOST = "https://api." + "vk.com"
+OK_API_HOST = "https://api." + "ok.ru/fb.do"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
@@ -55,7 +51,6 @@ def text_to_hashtag(raw_text):
 
 
 def sanitize_russian_text(text):
-    """Удаляет иероглифы, случайные латинские вкрапления и многоточия-обрывы."""
     text = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06ff]+", "", text)
     text = re.sub(r"([А-Яа-яЁё]+)[A-Za-z]+([А-Яа-яЁё]*)", r"\1\2", text)
     text = re.sub(r"([A-Za-z]+)([А-Яа-яЁё]+)", r"\2", text)
@@ -85,7 +80,6 @@ def sanitize_russian_text(text):
 
 
 def cut_to_complete_sentences(text, max_chars):
-    """Аккуратно обрезает текст строго по границе законченного предложения без многоточий."""
     text = text.strip()
     if len(text) <= max_chars:
         return text
@@ -419,98 +413,38 @@ def call_gemini(prompt):
     if not GEMINI_API_KEY:
         return None
     for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
-        try:
-            url = f"https://googleapis.com{model_name}:generateContent?key={GEMINI_API_KEY}"
-            resp = requests.post(
-                url,
-                headers={"Content-Type": "application/json"},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.5,
-                        "maxOutputTokens": 900
-                    }
-                },
-                timeout=25
-            )
-            if resp.ok:
-                data = resp.json()
-                candidates = data.get("candidates", [])
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    text = "".join(p.get("text", "") for p in parts).strip()
-                    if is_valid_ai_response(text):
-                        print(f"Текст сгенерирован через Google Gemini ({model_name}).", flush=True)
-                        return text
-        except Exception as e:
-            print(f"Gemini ({model_name}) недоступен: {e}", flush=True)
-    return None
-
-
-def call_groq(prompt):
-    if not GROQ_API_KEY:
-        return None
-    for model_name in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
-        try:
-            resp = requests.post(
-                "https://groq.com",
-                headers={
-                    "Authorization": f"Bearer {GROQ_API_KEY}",
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": model_name,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.45,
-                    "max_tokens": 900
-                },
-                timeout=20
-            )
-            if resp.ok:
-                data = resp.json()
-                text = data["choices"][0]["message"]["content"].strip()
-                if is_valid_ai_response(text):
-                    print(f"Текст сгенерирован через Groq ({model_name}).", flush=True)
-                    return text
-        except Exception as e:
-            print(f"Groq ({model_name}) недоступен: {e}", flush=True)
-    return None
-
-
-def call_openrouter(prompt):
-    if not OPENROUTER_API_KEY:
-        return None
-    free_models = [
-        "google/gemma-3-27b-it:free",
-        "meta-llama/llama-3.3-70b-instruct:free",
-        "mistralai/mistral-small-3.1-24b-instruct:free"
-    ]
-    for model_name in free_models:
-        try:
-            resp = requests.post(
-                "https://openrouter.ai",
-                headers={
-                    "Authorization": f"Bearer {OPENROUTER_API_KEY}",
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": SITE_BASE,
-                    "X-Title": "Filmeks Autopost"
-                },
-                json={
-                    "model": model_name,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.45,
-                    "max_tokens": 900
-                },
-                timeout=25
-            )
-            if resp.ok:
-                data = resp.json()
-                text = data["choices"][0]["message"]["content"].strip()
-                if is_valid_ai_response(text):
-                    print(f"Текст сгенерирован через OpenRouter ({model_name}).", flush=True)
-                    return text
-        except Exception as e:
-            print(f"OpenRouter ({model_name}) недоступен: {e}", flush=True)
+        for attempt in range(2):
+            try:
+                url = f"{GEMINI_API_HOST}/{model_name}:generateContent"
+                resp = requests.post(
+                    url,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": GEMINI_API_KEY
+                    },
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.5,
+                            "maxOutputTokens": 900
+                        }
+                    },
+                    timeout=25
+                )
+                if resp.ok:
+                    data = resp.json()
+                    candidates = data.get("candidates", [])
+                    if candidates:
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        text = "".join(p.get("text", "") for p in parts).strip()
+                        if is_valid_ai_response(text):
+                            print(f"Текст сгенерирован через Google Gemini ({model_name}).", flush=True)
+                            return text
+                else:
+                    print(f"Gemini ({model_name}) ответ {resp.status_code}: {resp.text[:200]}", flush=True)
+            except Exception as e:
+                print(f"Gemini ({model_name}) попытка #{attempt + 1} не удалась: {e}", flush=True)
+            time.sleep(2)
     return None
 
 
@@ -557,21 +491,18 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
         f"8. Используй только HTML-теги <b> и <i>, никакого Markdown и никаких ссылок."
     )
 
-    # Каскад бесплатных ИИ-провайдеров по приоритету качества и скорости
-    for provider in (call_gemini, call_groq, call_openrouter, call_pollinations):
+    for provider in (call_gemini, call_pollinations):
         raw_ai = provider(prompt)
         if raw_ai:
             clean_text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", raw_ai)
             clean_text = sanitize_russian_text(clean_text)
             return build_hashtags_line(clean_text, cat_name, wp_tags, title)
 
-    # Резерв 1: очищенный текст из архива канала
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 80:
         polished = polish_archived_text(archived_text, title)
         return build_hashtags_line(polished, cat_name, wp_tags, title)
 
-    # Резерв 2: первые абзацы статьи с обрезкой до целого предложения
     raw_excerpt = "\n\n".join(paragraphs[:2]) if paragraphs else text[:600]
     raw_excerpt = sanitize_russian_text(raw_excerpt)
     excerpt = cut_to_complete_sentences(raw_excerpt, 580)
@@ -602,7 +533,6 @@ def trim_caption(text, link_footer, max_len=1010):
 
 
 def html_to_plain_social_text(html_caption, article_url):
-    """Готовит чистый текст без HTML-тегов + прямую ссылку для ВК и Одноклассников."""
     plain = re.sub(r"<[^>]+>", "", html_caption).strip()
     return f"{plain}\n\n👉 Читать полностью на Filmeks.ru: {article_url}"
 
@@ -657,7 +587,6 @@ def send_to_telegram(caption, image_url):
 
 
 def send_to_vk(plain_text, article_url, image_url):
-    """Публикует пост в сообщество ВКонтакте со ссылкой на статью и обложкой."""
     if not (VK_GROUP_ID and VK_ACCESS_TOKEN):
         return
 
@@ -668,7 +597,7 @@ def send_to_vk(plain_text, article_url, image_url):
             img_resp = requests.get(image_url, headers=HEADERS, timeout=20)
             if img_resp.ok:
                 up_srv = requests.get(
-                    "https://vk.com",
+                    f"{VK_API_HOST}/photos.getWallUploadServer",
                     params={
                         "group_id": VK_GROUP_ID,
                         "access_token": VK_ACCESS_TOKEN,
@@ -685,7 +614,7 @@ def send_to_vk(plain_text, article_url, image_url):
                     ).json()
                     if up_res.get("photo"):
                         saved = requests.post(
-                            "https://vk.com",
+                            f"{VK_API_HOST}/photos.saveWallPhoto",
                             data={
                                 "group_id": VK_GROUP_ID,
                                 "photo": up_res["photo"],
@@ -702,7 +631,7 @@ def send_to_vk(plain_text, article_url, image_url):
                             attachments.insert(0, photo_id)
 
         wall_res = requests.post(
-            "https://vk.com",
+            f"{VK_API_HOST}/wall.post",
             data={
                 "owner_id": f"-{VK_GROUP_ID}",
                 "from_group": 1,
@@ -723,7 +652,6 @@ def send_to_vk(plain_text, article_url, image_url):
 
 
 def send_to_ok(plain_text, article_url):
-    """Публикует пост в группу Одноклассников с интерактивной ссылкой-карточкой."""
     if not (OK_GROUP_ID and OK_APP_KEY and OK_SECRET_KEY and OK_ACCESS_TOKEN):
         return
 
@@ -751,7 +679,7 @@ def send_to_ok(plain_text, article_url):
         params["access_token"] = OK_ACCESS_TOKEN
         params["sig"] = sig
 
-        res = requests.post("https://ok.ru", data=params, timeout=20).json()
+        res = requests.post(OK_API_HOST, data=params, timeout=20).json()
         if isinstance(res, dict) and res.get("error_msg"):
             print(f"Ошибка Одноклассников: {res}", flush=True)
         else:
@@ -809,10 +737,8 @@ def main():
     footer = f'\n\n👉 <a href="{article["url"]}">Читать статью на Filmeks.ru</a>'
     final_caption = trim_caption(post_body, footer)
 
-    # 1. Публикуем в Telegram
     send_to_telegram(final_caption, image_url)
 
-    # 2. Публикуем в ВК и Одноклассники со ссылкой
     social_text = html_to_plain_social_text(post_body, article["url"])
     send_to_vk(social_text, article["url"], image_url)
     send_to_ok(social_text, article["url"])
