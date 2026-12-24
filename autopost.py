@@ -669,19 +669,23 @@ def build_threads_text(html_caption, article_url):
     plain = re.sub(r"<[^>]+>", "", html_caption).strip()
     lines = [l.strip() for l in plain.splitlines() if l.strip()]
 
-    tags_str = ""
+    # В Threads лучше всего работает 1 главный тематический тег (берём тег рубрики, идущий вторым после #filmeks)
+    single_tag = ""
     if lines and lines[-1].startswith("#"):
-        raw_tags = [t for t in lines[-1].split() if t.startswith("#")]
-        tags_str = " ".join(raw_tags[:2])
+        raw_tags = [t.strip() for t in lines[-1].split() if t.startswith("#") and len(t) > 2]
+        if len(raw_tags) >= 2:
+            single_tag = raw_tags[1]
+        elif raw_tags:
+            single_tag = raw_tags[0]
         lines = lines[:-1]
 
     body = "\n\n".join(lines).strip()
-    footer = f"\n\n{tags_str}\n👉 {article_url}" if tags_str else f"\n\n👉 {article_url}"
+    footer = f"\n\n{single_tag}\n👉 {article_url}" if single_tag else f"\n\n👉 {article_url}"
 
-    max_body_len = 495 - len(footer)
+    max_body_len = 490 - len(footer)
     if max_body_len < 120:
         footer = f"\n\n👉 {article_url}"
-        max_body_len = 495 - len(footer)
+        max_body_len = 490 - len(footer)
 
     short_body = cut_to_complete_sentences(body, max_body_len)
     return f"{short_body}{footer}"[:500]
