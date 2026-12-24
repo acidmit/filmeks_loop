@@ -17,6 +17,8 @@ TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
 CHAT_ID = os.environ["CHAT_ID"].strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
+THREADS_ACCESS_TOKEN = os.environ.get("THREADS_ACCESS_TOKEN", "").strip()
+
 VK_GROUP_ID = os.environ.get("VK_GROUP_ID", "").strip().lstrip("-")
 VK_ACCESS_TOKEN = os.environ.get("VK_ACCESS_TOKEN", "").strip()
 
@@ -29,6 +31,7 @@ TG_API_BASE = "https://api." + "telegram.org/bot" + TELEGRAM_TOKEN
 TG_WEB_BASE = "https://t." + "me/s/" + SOURCE_CHANNEL
 GEMINI_API_HOST = "https://generativelanguage." + "googleapis.com"
 AI_GATEWAY_URL = "https://text." + "pollinations.ai/"
+THREADS_API_HOST = "https://graph." + "threads.net/v1.0"
 VK_API_HOST = "https://api." + "vk.com"
 OK_API_HOST = "https://api." + "ok.ru/fb.do"
 
@@ -90,7 +93,6 @@ def sanitize_russian_text(text):
     return result
 
 def ensure_formatted_header(text, title):
-    """Гарантирует, что первая строка оформлена с эмодзи и тегом <b>...</b>."""
     lines = text.splitlines()
     if not lines:
         return f"🎬 <b>{title}</b>"
@@ -100,7 +102,6 @@ def ensure_formatted_header(text, title):
         lines[0] = f"🎬 <b>{title}</b>"
         return "\n".join(lines)
 
-    # Проверяем, есть ли в начале строки эмодзи (символ вне базовой кириллицы/латиницы/цифр/пунктуации)
     has_emoji = bool(re.match(r"^[^\w\s«»\"'—–\-.,!?():;<>]", first_plain))
     prefix = "" if has_emoji else "🎬 "
     if "<b>" not in first:
@@ -297,7 +298,6 @@ def get_article_via_wp_api(url):
             if isinstance(group, list):
                 for term in group:
                     if term.get("taxonomy") == "post_tag" and term.get("name"):
-                        # Берём только русскоязычные метки сайта
                         tag_hash = text_to_hashtag(term["name"], cyrillic_only=True)
                         if tag_hash:
                             wp_tags.append(tag_hash)
@@ -543,15 +543,14 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
         f"СТРОГИЕ ПРАВИЛА:\n"
         f"1. Пиши ИСКЛЮЧИТЕЛЬНО на чистом, грамотном русском языке с обязательным использованием буквы «ё» (ждёт, ещё, чёрный, съёмки). Запрещены английские слова, латиница и иероглифы.\n"
         f"2. Запрещены многоточия (...) и обрывы фраз — каждое предложение должно быть полностью законченным.\n"
-        f"3. Первая строка: 1 подходящий тематический эмодзи + яркий заголовок в теге <b>...</b> (например: 🚘 <b>На дороге страха: как автострада стала пространством ужаса</b>).\n"
-        f"4. Основной текст — 3 содержательных, плотных абзаца по 2–3 предложения. Обязательно назови 2–3 конкретных фильма, режиссёров, актёров или ярких детали из статьи (не пиши абстрактную «воду» вроде «культовые ленты докажут» — называй фильмы и их суть).\n"
+        f"3. Первая строка: 1 подходящий тематический эмодзи + яркий заголовок в теге <b>...</b>.\n"
+        f"4. Основной текст — 3 содержательных, плотных абзаца по 2–3 предложения. Обязательно назови 2–3 конкретных фильма, режиссёров, актёров или ярких детали из статьи.\n"
         f"5. В конце основного текста — 1 живой, конкретный вопрос читателям по фильму или теме.\n"
         f"6. Последняя строка: обязательные хэштеги #filmeks {cat_tag} и 2-3 узких тематических хэштега строго на русском языке кириллицей ({tags_hint}). Латиница в хэштегах строго запрещена.\n"
-        f"7. Объём строго от 650 до 820 символов с пробелами (не короче 650 символов!).\n"
+        f"7. Объём строго от 650 до 820 символов с пробелами.\n"
         f"8. Из HTML разрешены только теги <b> и <i>. Никакого Markdown и никаких ссылок."
     )
 
-    # Шаг 1 и 2: Google Gemini -> резервная нейронка Pollinations
     for provider in (call_gemini, call_pollinations):
         raw_ai = provider(prompt)
         if raw_ai:
@@ -561,7 +560,6 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
             clean_text = ensure_formatted_header(clean_text, title)
             return build_hashtags_line(clean_text, cat_name, wp_tags, title)
 
-    # Шаг 3: Очищенный пост из архива канала
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 80:
         print("Используем очищенный пост из архива канала.", flush=True)
@@ -570,7 +568,6 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
         polished = ensure_formatted_header(polished, title)
         return build_hashtags_line(polished, cat_name, wp_tags, title)
 
-    # Шаг 4: Первый и последний абзацы статьи (без заголовков и подзаголовков)
     print("Используем первый и последний абзацы статьи.", flush=True)
     excerpt = build_first_and_last_excerpt(paragraphs, text, max_chars=650)
     base_post = f"🎬 <b>{title}</b>\n\n{excerpt}"
@@ -650,6 +647,102 @@ def send_to_telegram(caption, image_url):
     if not res_msg.ok:
         raise RuntimeError(f"Ошибка отправки в Telegram ({res_msg.status_code}): {res_msg.text}")
 
+def refresh_threads_token(token):
+    try:
+        res = requests.get(
+            f"{THREADS_API_HOST}/refresh_access_token",
+            params={
+                "grant_type": "th_refresh_token",
+                "access_token": token
+            },
+            timeout=15
+        )
+        if res.ok:
+            new_tok = res.json().get("access_token")
+            if new_tok:
+                return new_tok
+    except Exception:
+        pass
+    return token
+
+def build_threads_text(html_caption, article_url):
+    plain = re.sub(r"<[^>]+>", "", html_caption).strip()
+    lines = [l.strip() for l in plain.splitlines() if l.strip()]
+
+    tags_str = ""
+    if lines and lines[-1].startswith("#"):
+        raw_tags = [t for t in lines[-1].split() if t.startswith("#")]
+        tags_str = " ".join(raw_tags[:2])
+        lines = lines[:-1]
+
+    body = "\n\n".join(lines).strip()
+    footer = f"\n\n{tags_str}\n👉 {article_url}" if tags_str else f"\n\n👉 {article_url}"
+
+    max_body_len = 495 - len(footer)
+    if max_body_len < 120:
+        footer = f"\n\n👉 {article_url}"
+        max_body_len = 495 - len(footer)
+
+    short_body = cut_to_complete_sentences(body, max_body_len)
+    return f"{short_body}{footer}"[:500]
+
+def send_to_threads(html_caption, article_url, image_url):
+    if not THREADS_ACCESS_TOKEN:
+        return
+
+    token = refresh_threads_token(THREADS_ACCESS_TOKEN)
+    post_text = build_threads_text(html_caption, article_url)
+
+    try:
+        creation_id = None
+        c_res = {}
+        if image_url:
+            c_res = requests.post(
+                f"{THREADS_API_HOST}/me/threads",
+                data={
+                    "media_type": "IMAGE",
+                    "image_url": image_url,
+                    "text": post_text,
+                    "access_token": token
+                },
+                timeout=20
+            ).json()
+            creation_id = c_res.get("id")
+
+        if not creation_id:
+            c_res = requests.post(
+                f"{THREADS_API_HOST}/me/threads",
+                data={
+                    "media_type": "TEXT",
+                    "text": post_text,
+                    "access_token": token
+                },
+                timeout=20
+            ).json()
+            creation_id = c_res.get("id")
+
+        if not creation_id:
+            print(f"Ошибка создания контейнера Threads: {c_res}", flush=True)
+            return
+
+        time.sleep(5)
+
+        pub_res = requests.post(
+            f"{THREADS_API_HOST}/me/threads_publish",
+            data={
+                "creation_id": creation_id,
+                "access_token": token
+            },
+            timeout=20
+        ).json()
+
+        if "id" in pub_res:
+            print("Успешно опубликовано в Threads со ссылкой на статью.", flush=True)
+        else:
+            print(f"Ошибка публикации Threads: {pub_res}", flush=True)
+    except Exception as e:
+        print(f"Сбой при отправке в Threads: {e}", flush=True)
+
 def send_to_vk(plain_text, article_url, image_url):
     if not (VK_GROUP_ID and VK_ACCESS_TOKEN):
         return
@@ -661,7 +754,7 @@ def send_to_vk(plain_text, article_url, image_url):
             img_resp = requests.get(image_url, headers=HEADERS, timeout=20)
             if img_resp.ok:
                 up_srv = requests.get(
-                    f"{VK_API_HOST}/photos.getWallUploadServer",
+                    f"{VK_API_HOST}/method/photos.getWallUploadServer",
                     params={
                         "group_id": VK_GROUP_ID,
                         "access_token": VK_ACCESS_TOKEN,
@@ -678,7 +771,7 @@ def send_to_vk(plain_text, article_url, image_url):
                     ).json()
                     if up_res.get("photo"):
                         saved = requests.post(
-                            f"{VK_API_HOST}/photos.saveWallPhoto",
+                            f"{VK_API_HOST}/method/photos.saveWallPhoto",
                             data={
                                 "group_id": VK_GROUP_ID,
                                 "photo": up_res["photo"],
@@ -695,7 +788,7 @@ def send_to_vk(plain_text, article_url, image_url):
                             attachments.insert(0, photo_id)
 
         wall_res = requests.post(
-            f"{VK_API_HOST}/wall.post",
+            f"{VK_API_HOST}/method/wall.post",
             data={
                 "owner_id": f"-{VK_GROUP_ID}",
                 "from_group": 1,
@@ -801,6 +894,7 @@ def main():
     final_caption = trim_caption(post_body, footer)
 
     send_to_telegram(final_caption, image_url)
+    send_to_threads(post_body, article["url"], image_url)
 
     social_text = html_to_plain_social_text(post_body, article["url"])
     send_to_vk(social_text, article["url"], image_url)
