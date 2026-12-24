@@ -39,16 +39,13 @@ HEADERS = {
     "Referer": f"{SITE_BASE}/"
 }
 
-
 def normalize_url(url):
     return url.split("?")[0].split("#")[0].rstrip("/")
-
 
 def text_to_hashtag(raw_text):
     words = re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", raw_text.lower())
     snake = "_".join(words)
     return f"#{snake}" if snake and len(snake) > 2 else ""
-
 
 def fix_telegram_html(text):
     """Удаляет любые битые или незакрытые HTML-теги, из-за которых Telegram отклоняет пост."""
@@ -58,7 +55,6 @@ def fix_telegram_html(text):
     if text.count("<i>") != text.count("</i>"):
         text = text.replace("<i>", "").replace("</i>", "")
     return text
-
 
 def sanitize_russian_text(text):
     text = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06ff]+", "", text)
@@ -88,7 +84,6 @@ def sanitize_russian_text(text):
     result = re.sub(r"\n{3,}", "\n\n", result).strip()
     return result
 
-
 def cut_to_complete_sentences(text, max_chars):
     text = text.strip()
     if len(text) <= max_chars:
@@ -101,7 +96,6 @@ def cut_to_complete_sentences(text, max_chars):
 
     trimmed = candidate.rsplit(" ", 1)[0].rstrip(",;:-— ")
     return trimmed + "."
-
 
 def extract_clean_post_text(msg_div):
     text_div = msg_div.find("div", class_="tgme_widget_message_text")
@@ -123,7 +117,6 @@ def extract_clean_post_text(msg_div):
     result = "\n".join(cleaned_lines).strip()
     result = re.sub(r"\n{3,}", "\n\n", result)
     return result
-
 
 def scrape_channel_history(max_pages=150):
     posts_by_url = {}
@@ -175,7 +168,6 @@ def scrape_channel_history(max_pages=150):
 
     return posts_by_url, recent_urls
 
-
 def load_state():
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
@@ -200,11 +192,9 @@ def load_state():
         "saved_posts": posts_by_url
     }
 
-
 def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
-
 
 def fetch_categories_and_articles():
     resp = requests.get(BLOG_MAP_URL, headers=HEADERS, timeout=20)
@@ -230,24 +220,32 @@ def fetch_categories_and_articles():
 
     return categories
 
-
-def clean_paragraphs(raw_paragraphs):
+def clean_paragraphs(soup_container):
+    """Извлекает только чистые абзацы <p>, полностью исключая заголовки и подзаголовки."""
     bad_phrases = [
         "гид по кинематографу",
         "все права защищены",
         "перейти к содержимому",
-        "о проекте filmeks"
+        "о проекте filmeks",
+        "читать статью",
+        "поделиться"
     ]
     cleaned = []
-    for p in raw_paragraphs:
-        txt = p.strip()
+    for p in soup_container.find_all("p"):
+        # Пропускаем абзацы внутри заголовков или навигации, а также абзацы, состоящие только из жирного подзаголовка
+        if p.find_parent(["h1", "h2", "h3", "h4", "h5", "h6", "header", "nav", "footer"]):
+            continue
+        txt = p.get_text(" ", strip=True)
         if len(txt) < 55:
             continue
         if any(bad in txt.lower() for bad in bad_phrases):
             continue
+        # Исключаем короткие подзаголовки, целиком обёрнутые в <strong>/<b> без финальной точки
+        strong_tag = p.find(["strong", "b"])
+        if strong_tag and len(strong_tag.get_text(strip=True)) >= len(txt) - 2 and not txt.endswith((".", "!", "?")):
+            continue
         cleaned.append(txt)
     return cleaned
-
 
 def get_article_via_wp_api(url):
     slug = url.rstrip("/").split("/")[-1]
@@ -289,13 +287,11 @@ def get_article_via_wp_api(url):
             if img and not img["src"].startswith("data:"):
                 image_url = img["src"]
 
-        raw_p = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
-        paragraphs = clean_paragraphs(raw_p)
+        paragraphs = clean_paragraphs(soup)
         full_text = "\n\n".join(paragraphs)[:3500]
         return image_url, full_text, paragraphs, wp_tags
     except Exception:
         return None, "", [], []
-
 
 def get_article_details(url):
     image_url, full_text, paragraphs, wp_tags = get_article_via_wp_api(url)
@@ -331,11 +327,9 @@ def get_article_details(url):
             image_url = src
             break
 
-    raw_p = [p.get_text(" ", strip=True) for p in content_area.find_all("p")]
-    paragraphs = clean_paragraphs(raw_p)
+    paragraphs = clean_paragraphs(content_area)
     full_text = "\n\n".join(paragraphs)[:3500]
     return image_url, full_text, paragraphs, wp_tags
-
 
 def polish_archived_text(archived_text, title):
     lines = [l.strip().lstrip("\u2060") for l in archived_text.splitlines() if l.strip()]
@@ -367,7 +361,6 @@ def polish_archived_text(archived_text, title):
         return f"🎬 <b>{title}</b>\n\n{body}"
     return body
 
-
 def extract_topic_tags_from_title(title):
     tags = []
     quoted = re.findall(r"«([^»]+)»", title)
@@ -376,7 +369,6 @@ def extract_topic_tags_from_title(title):
         if h:
             tags.append(h)
     return tags
-
 
 def build_hashtags_line(text, cat_name, wp_tags, title):
     cat_tag = text_to_hashtag(cat_name)
@@ -404,7 +396,6 @@ def build_hashtags_line(text, cat_name, wp_tags, title):
 
     return f"{body}\n\n{' '.join(final_tags)}"
 
-
 def is_valid_ai_response(text):
     if not text or len(text) < 150:
         return False
@@ -418,11 +409,34 @@ def is_valid_ai_response(text):
     cyrillic_count = len(re.findall(r"[А-Яа-яЁё]", text))
     return cyrillic_count >= 120
 
+def get_available_gemini_models():
+    """Автоматически запрашивает у Google список актуальных Flash-моделей, доступных вашему ключу."""
+    fallback = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    try:
+        resp = requests.get(
+            f"{GEMINI_API_HOST}/v1beta/models",
+            headers={"x-goog-api-key": GEMINI_API_KEY},
+            timeout=15
+        )
+        if resp.ok:
+            models = []
+            for m in resp.json().get("models", []):
+                name = m.get("name", "").replace("models/", "")
+                methods = m.get("supportedGenerationMethods", [])
+                if "generateContent" in methods and "flash" in name.lower():
+                    models.append(name)
+            if models:
+                models.sort(reverse=True)
+                return models[:4]
+    except Exception as e:
+        print(f"Не удалось получить список моделей Gemini: {e}", flush=True)
+    return fallback
 
 def call_gemini(prompt):
     if not GEMINI_API_KEY:
         return None
-    for model_name in ("gemini-3.5-flash", "gemini-3.5-flash-lite"):
+    models_to_try = get_available_gemini_models()
+    for model_name in models_to_try:
         for attempt in range(2):
             try:
                 url = f"{GEMINI_API_HOST}/v1beta/models/{model_name}:generateContent"
@@ -457,7 +471,6 @@ def call_gemini(prompt):
             time.sleep(2)
     return None
 
-
 def call_pollinations(prompt):
     for attempt in range(2):
         try:
@@ -481,6 +494,23 @@ def call_pollinations(prompt):
         time.sleep(2)
     return None
 
+def build_first_and_last_excerpt(paragraphs, fallback_text, max_chars=580):
+    """Собирает первый и последний абзацы статьи (без заголовков и подзаголовков)."""
+    if len(paragraphs) >= 2:
+        first_p = sanitize_russian_text(paragraphs[0])
+        last_p = sanitize_russian_text(paragraphs[-1])
+        combined = f"{first_p}\n\n{last_p}"
+        if len(combined) <= max_chars:
+            return combined
+        # Если сумма двух абзацев длиннее лимита — пропорционально укорачиваем каждый до целого предложения
+        half_limit = (max_chars - 2) // 2
+        first_cut = cut_to_complete_sentences(first_p, half_limit)
+        last_cut = cut_to_complete_sentences(last_p, max_chars - len(first_cut) - 2)
+        return f"{first_cut}\n\n{last_cut}".strip()
+    elif len(paragraphs) == 1:
+        return cut_to_complete_sentences(sanitize_russian_text(paragraphs[0]), max_chars)
+    else:
+        return cut_to_complete_sentences(sanitize_russian_text(fallback_text[:600]), max_chars)
 
 def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
     cat_tag = text_to_hashtag(cat_name)
@@ -501,6 +531,7 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
         f"8. Используй только HTML-теги <b> и <i>, никакого Markdown и никаких ссылок."
     )
 
+    # Шаг 1 и 2: Google Gemini -> резервная нейронка Pollinations
     for provider in (call_gemini, call_pollinations):
         raw_ai = provider(prompt)
         if raw_ai:
@@ -509,19 +540,20 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
             clean_text = fix_telegram_html(clean_text)
             return build_hashtags_line(clean_text, cat_name, wp_tags, title)
 
+    # Шаг 3: Очищенный пост из архива канала (если эта статья уже публиковалась там ранее)
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 80:
+        print("Используем очищенный пост из архива канала.", flush=True)
         polished = polish_archived_text(archived_text, title)
         polished = fix_telegram_html(polished)
         return build_hashtags_line(polished, cat_name, wp_tags, title)
 
-    raw_excerpt = "\n\n".join(paragraphs[:2]) if paragraphs else text[:600]
-    raw_excerpt = sanitize_russian_text(raw_excerpt)
-    excerpt = cut_to_complete_sentences(raw_excerpt, 580)
+    # Шаг 4: Первый и последний абзацы статьи (без заголовков и подзаголовков)
+    print("Используем первый и последний абзацы статьи.", flush=True)
+    excerpt = build_first_and_last_excerpt(paragraphs, text, max_chars=580)
     base_post = f"🎬 <b>{title}</b>\n\n{excerpt}"
     base_post = fix_telegram_html(base_post)
     return build_hashtags_line(base_post, cat_name, wp_tags, title)
-
 
 def trim_caption(text, link_footer, max_len=1010):
     available = max_len - len(link_footer)
@@ -544,11 +576,9 @@ def trim_caption(text, link_footer, max_len=1010):
     trimmed = cut_to_complete_sentences(text, available)
     return fix_telegram_html(trimmed) + link_footer
 
-
 def html_to_plain_social_text(html_caption, article_url):
     plain = re.sub(r"<[^>]+>", "", html_caption).strip()
     return f"{plain}\n\n👉 Читать полностью на Filmeks.ru: {article_url}"
-
 
 def send_to_telegram(caption, image_url):
     if image_url:
@@ -597,7 +627,6 @@ def send_to_telegram(caption, image_url):
     )
     if not res_msg.ok:
         raise RuntimeError(f"Ошибка отправки в Telegram ({res_msg.status_code}): {res_msg.text}")
-
 
 def send_to_vk(plain_text, article_url, image_url):
     if not (VK_GROUP_ID and VK_ACCESS_TOKEN):
@@ -663,7 +692,6 @@ def send_to_vk(plain_text, article_url, image_url):
     except Exception as e:
         print(f"Сбой при отправке в ВК: {e}", flush=True)
 
-
 def send_to_ok(plain_text, article_url):
     if not (OK_GROUP_ID and OK_APP_KEY and OK_SECRET_KEY and OK_ACCESS_TOKEN):
         return
@@ -699,7 +727,6 @@ def send_to_ok(plain_text, article_url):
             print("Успешно опубликовано в Одноклассники со ссылкой.", flush=True)
     except Exception as e:
         print(f"Сбой при отправке в Одноклассники: {e}", flush=True)
-
 
 def main():
     categories = fetch_categories_and_articles()
@@ -767,7 +794,6 @@ def main():
     state["saved_posts"] = saved_posts
     save_state(state)
     print("Успешно опубликовано и сохранено.", flush=True)
-
 
 if __name__ == "__main__":
     main()
