@@ -42,13 +42,18 @@ HEADERS = {
 def normalize_url(url):
     return url.split("?")[0].split("#")[0].rstrip("/")
 
-def text_to_hashtag(raw_text):
+def text_to_hashtag(raw_text, cyrillic_only=False):
     words = re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", raw_text.lower())
     snake = "_".join(words)
-    return f"#{snake}" if snake and len(snake) > 2 else ""
+    if not snake or len(snake) <= 2:
+        return ""
+    if cyrillic_only and not re.search(r"[а-яё]", snake):
+        return ""
+    if cyrillic_only and re.search(r"[a-z]", snake):
+        return ""
+    return f"#{snake}"
 
 def fix_telegram_html(text):
-    """Удаляет любые битые или незакрытые HTML-теги, из-за которых Telegram отклоняет пост."""
     text = re.sub(r"<(?!/?(?:b|i)\b)[^>]*>", "", text)
     if text.count("<b>") != text.count("</b>"):
         text = text.replace("<b>", "").replace("</b>", "")
@@ -83,6 +88,26 @@ def sanitize_russian_text(text):
     result = re.sub(r",\.", ".", result)
     result = re.sub(r"\n{3,}", "\n\n", result).strip()
     return result
+
+def ensure_formatted_header(text, title):
+    """Гарантирует, что первая строка оформлена с эмодзи и тегом <b>...</b>."""
+    lines = text.splitlines()
+    if not lines:
+        return f"🎬 <b>{title}</b>"
+    first = lines[0].strip()
+    first_plain = re.sub(r"<[^>]+>", "", first).strip()
+    if not first_plain:
+        lines[0] = f"🎬 <b>{title}</b>"
+        return "\n".join(lines)
+
+    # Проверяем, есть ли в начале строки эмодзи (символ вне базовой кириллицы/латиницы/цифр/пунктуации)
+    has_emoji = bool(re.match(r"^[^\w\s«»\"'—–\-.,!?():;<>]", first_plain))
+    prefix = "" if has_emoji else "🎬 "
+    if "<b>" not in first:
+        lines[0] = f"{prefix}<b>{first_plain}</b>"
+    elif not has_emoji:
+        lines[0] = f"🎬 {first}"
+    return "\n".join(lines)
 
 def cut_to_complete_sentences(text, max_chars):
     text = text.strip()
@@ -221,7 +246,6 @@ def fetch_categories_and_articles():
     return categories
 
 def clean_paragraphs(soup_container):
-    """Извлекает только чистые абзацы <p>, полностью исключая заголовки и подзаголовки."""
     bad_phrases = [
         "гид по кинематографу",
         "все права защищены",
@@ -232,7 +256,6 @@ def clean_paragraphs(soup_container):
     ]
     cleaned = []
     for p in soup_container.find_all("p"):
-        # Пропускаем абзацы внутри заголовков или навигации, а также абзацы, состоящие только из жирного подзаголовка
         if p.find_parent(["h1", "h2", "h3", "h4", "h5", "h6", "header", "nav", "footer"]):
             continue
         txt = p.get_text(" ", strip=True)
@@ -240,7 +263,6 @@ def clean_paragraphs(soup_container):
             continue
         if any(bad in txt.lower() for bad in bad_phrases):
             continue
-        # Исключаем короткие подзаголовки, целиком обёрнутые в <strong>/<b> без финальной точки
         strong_tag = p.find(["strong", "b"])
         if strong_tag and len(strong_tag.get_text(strip=True)) >= len(txt) - 2 and not txt.endswith((".", "!", "?")):
             continue
@@ -275,7 +297,8 @@ def get_article_via_wp_api(url):
             if isinstance(group, list):
                 for term in group:
                     if term.get("taxonomy") == "post_tag" and term.get("name"):
-                        tag_hash = text_to_hashtag(term["name"])
+                        # Берём только русскоязычные метки сайта
+                        tag_hash = text_to_hashtag(term["name"], cyrillic_only=True)
                         if tag_hash:
                             wp_tags.append(tag_hash)
 
@@ -288,7 +311,7 @@ def get_article_via_wp_api(url):
                 image_url = img["src"]
 
         paragraphs = clean_paragraphs(soup)
-        full_text = "\n\n".join(paragraphs)[:3500]
+        full_text = "\n\n".join(paragraphs)[:4000]
         return image_url, full_text, paragraphs, wp_tags
     except Exception:
         return None, "", [], []
@@ -308,7 +331,7 @@ def get_article_details(url):
             image_url = og_img["content"]
 
     for a in soup.find_all("a", rel="tag"):
-        tag_hash = text_to_hashtag(a.get_text(strip=True))
+        tag_hash = text_to_hashtag(a.get_text(strip=True), cyrillic_only=True)
         if tag_hash and tag_hash not in wp_tags:
             wp_tags.append(tag_hash)
 
@@ -328,7 +351,7 @@ def get_article_details(url):
             break
 
     paragraphs = clean_paragraphs(content_area)
-    full_text = "\n\n".join(paragraphs)[:3500]
+    full_text = "\n\n".join(paragraphs)[:4000]
     return image_url, full_text, paragraphs, wp_tags
 
 def polish_archived_text(archived_text, title):
@@ -365,13 +388,13 @@ def extract_topic_tags_from_title(title):
     tags = []
     quoted = re.findall(r"«([^»]+)»", title)
     for q in quoted:
-        h = text_to_hashtag(q)
+        h = text_to_hashtag(q, cyrillic_only=True)
         if h:
             tags.append(h)
     return tags
 
 def build_hashtags_line(text, cat_name, wp_tags, title):
-    cat_tag = text_to_hashtag(cat_name)
+    cat_tag = text_to_hashtag(cat_name, cyrillic_only=True)
     mandatory = ["#filmeks"]
     if cat_tag:
         mandatory.append(cat_tag)
@@ -388,8 +411,8 @@ def build_hashtags_line(text, cat_name, wp_tags, title):
 
     final_tags = list(mandatory)
     for t in topic_candidates:
-        clean_t = re.sub(r"[^а-яёa-z0-9_#]", "", t.lower())
-        if len(clean_t) > 3 and clean_t not in final_tags:
+        clean_t = re.sub(r"[^а-яё0-9_#]", "", t.lower())
+        if len(clean_t) > 3 and re.search(r"[а-яё]", clean_t) and clean_t not in final_tags:
             final_tags.append(clean_t)
         if len(final_tags) >= 5:
             break
@@ -397,7 +420,7 @@ def build_hashtags_line(text, cat_name, wp_tags, title):
     return f"{body}\n\n{' '.join(final_tags)}"
 
 def is_valid_ai_response(text):
-    if not text or len(text) < 150:
+    if not text or len(text) < 220:
         return False
     bad_markers = [
         "pollinations", "sponsor", "discord.gg", "error", "rate limit",
@@ -407,10 +430,9 @@ def is_valid_ai_response(text):
     if any(m in lower for m in bad_markers):
         return False
     cyrillic_count = len(re.findall(r"[А-Яа-яЁё]", text))
-    return cyrillic_count >= 120
+    return cyrillic_count >= 180
 
 def get_available_gemini_models():
-    """Автоматически запрашивает у Google список актуальных Flash-моделей, доступных вашему ключу."""
     fallback = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
     try:
         resp = requests.get(
@@ -449,8 +471,8 @@ def call_gemini(prompt):
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
                         "generationConfig": {
-                            "temperature": 0.5,
-                            "maxOutputTokens": 900
+                            "temperature": 0.55,
+                            "maxOutputTokens": 1100
                         }
                     },
                     timeout=25
@@ -494,15 +516,13 @@ def call_pollinations(prompt):
         time.sleep(2)
     return None
 
-def build_first_and_last_excerpt(paragraphs, fallback_text, max_chars=580):
-    """Собирает первый и последний абзацы статьи (без заголовков и подзаголовков)."""
+def build_first_and_last_excerpt(paragraphs, fallback_text, max_chars=650):
     if len(paragraphs) >= 2:
         first_p = sanitize_russian_text(paragraphs[0])
         last_p = sanitize_russian_text(paragraphs[-1])
         combined = f"{first_p}\n\n{last_p}"
         if len(combined) <= max_chars:
             return combined
-        # Если сумма двух абзацев длиннее лимита — пропорционально укорачиваем каждый до целого предложения
         half_limit = (max_chars - 2) // 2
         first_cut = cut_to_complete_sentences(first_p, half_limit)
         last_cut = cut_to_complete_sentences(last_p, max_chars - len(first_cut) - 2)
@@ -510,25 +530,25 @@ def build_first_and_last_excerpt(paragraphs, fallback_text, max_chars=580):
     elif len(paragraphs) == 1:
         return cut_to_complete_sentences(sanitize_russian_text(paragraphs[0]), max_chars)
     else:
-        return cut_to_complete_sentences(sanitize_russian_text(fallback_text[:600]), max_chars)
+        return cut_to_complete_sentences(sanitize_russian_text(fallback_text[:650]), max_chars)
 
 def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
-    cat_tag = text_to_hashtag(cat_name)
-    tags_hint = ", ".join(wp_tags[:4]) if wp_tags else "подбери по названию фильма, режиссёру или актёрам"
+    cat_tag = text_to_hashtag(cat_name, cyrillic_only=True)
+    tags_hint = ", ".join(wp_tags[:4]) if wp_tags else "названия фильмов, режиссёров и актёров кириллицей"
     prompt = (
-        f"Ты редактор киноблога Filmeks. Напиши живую, цепляющую подводку к статье.\n"
+        f"Ты опытный киножурналист и автор популярного Telegram-канала Filmeks. Напиши содержательный, яркий и конкретный анонс новой статьи без общих штампов.\n"
         f"Рубрика: {cat_name}\n"
-        f"Заголовок: {title}\n"
+        f"Заголовок статьи: {title}\n"
         f"Текст статьи:\n{text}\n\n"
         f"СТРОГИЕ ПРАВИЛА:\n"
-        f"1. Пиши ИСКЛЮЧИТЕЛЬНО на чистом русском языке кириллицей. Категорически запрещены английские слова, латиница в именах (пиши Гильермо Дель Торо, а не Гильermo), иероглифы и кальки.\n"
-        f"2. Запрещены многоточия (...) и обрывы фраз — каждое предложение должно быть полностью закончено и заканчиваться точкой, вопросительным или восклицательным знаком.\n"
-        f"3. Первая строка: цепляющий заголовок с 1 подходящим эмодзи внутри тега <b>...</b>.\n"
-        f"4. Далее 2 коротких динамичных абзаца без спойлеров.\n"
-        f"5. В конце основного текста — 1 короткий вопрос читателям по теме поста.\n"
-        f"6. Последняя строка: обязательные хэштеги #filmeks {cat_tag} и 2-3 узких тематических хэштега кириллицей строго по теме статьи ({tags_hint}). Не используй общие теги #кино или #разбор.\n"
-        f"7. Длина строго от 450 до 620 символов с пробелами.\n"
-        f"8. Используй только HTML-теги <b> и <i>, никакого Markdown и никаких ссылок."
+        f"1. Пиши ИСКЛЮЧИТЕЛЬНО на чистом, грамотном русском языке с обязательным использованием буквы «ё» (ждёт, ещё, чёрный, съёмки). Запрещены английские слова, латиница и иероглифы.\n"
+        f"2. Запрещены многоточия (...) и обрывы фраз — каждое предложение должно быть полностью законченным.\n"
+        f"3. Первая строка: 1 подходящий тематический эмодзи + яркий заголовок в теге <b>...</b> (например: 🚘 <b>На дороге страха: как автострада стала пространством ужаса</b>).\n"
+        f"4. Основной текст — 3 содержательных, плотных абзаца по 2–3 предложения. Обязательно назови 2–3 конкретных фильма, режиссёров, актёров или ярких детали из статьи (не пиши абстрактную «воду» вроде «культовые ленты докажут» — называй фильмы и их суть).\n"
+        f"5. В конце основного текста — 1 живой, конкретный вопрос читателям по фильму или теме.\n"
+        f"6. Последняя строка: обязательные хэштеги #filmeks {cat_tag} и 2-3 узких тематических хэштега строго на русском языке кириллицей ({tags_hint}). Латиница в хэштегах строго запрещена.\n"
+        f"7. Объём строго от 650 до 820 символов с пробелами (не короче 650 символов!).\n"
+        f"8. Из HTML разрешены только теги <b> и <i>. Никакого Markdown и никаких ссылок."
     )
 
     # Шаг 1 и 2: Google Gemini -> резервная нейронка Pollinations
@@ -538,24 +558,26 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
             clean_text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", raw_ai)
             clean_text = sanitize_russian_text(clean_text)
             clean_text = fix_telegram_html(clean_text)
+            clean_text = ensure_formatted_header(clean_text, title)
             return build_hashtags_line(clean_text, cat_name, wp_tags, title)
 
-    # Шаг 3: Очищенный пост из архива канала (если эта статья уже публиковалась там ранее)
+    # Шаг 3: Очищенный пост из архива канала
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 80:
         print("Используем очищенный пост из архива канала.", flush=True)
         polished = polish_archived_text(archived_text, title)
         polished = fix_telegram_html(polished)
+        polished = ensure_formatted_header(polished, title)
         return build_hashtags_line(polished, cat_name, wp_tags, title)
 
     # Шаг 4: Первый и последний абзацы статьи (без заголовков и подзаголовков)
     print("Используем первый и последний абзацы статьи.", flush=True)
-    excerpt = build_first_and_last_excerpt(paragraphs, text, max_chars=580)
+    excerpt = build_first_and_last_excerpt(paragraphs, text, max_chars=650)
     base_post = f"🎬 <b>{title}</b>\n\n{excerpt}"
     base_post = fix_telegram_html(base_post)
     return build_hashtags_line(base_post, cat_name, wp_tags, title)
 
-def trim_caption(text, link_footer, max_len=1010):
+def trim_caption(text, link_footer, max_len=1015):
     available = max_len - len(link_footer)
     if len(text) <= available:
         return fix_telegram_html(text) + link_footer
