@@ -422,7 +422,7 @@ def is_valid_ai_response(text):
 def call_gemini(prompt):
     if not GEMINI_API_KEY:
         return None
-    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+    for model_name in ("gemini-3.5-flash", "gemini-3.5-flash-lite"):
         for attempt in range(2):
             try:
                 url = f"{GEMINI_API_HOST}/v1beta/models/{model_name}:generateContent"
