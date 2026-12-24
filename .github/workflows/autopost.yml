@@ -38,7 +38,7 @@ jobs:
 
       - name: Wait 2 hours for next post
         if: always()
-        run: sleep 7200
+        run: sleep 14400
 
       - name: Trigger next run
         if: always()
