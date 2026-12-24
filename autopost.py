@@ -50,6 +50,16 @@ def text_to_hashtag(raw_text):
     return f"#{snake}" if snake and len(snake) > 2 else ""
 
 
+def fix_telegram_html(text):
+    """Удаляет любые битые или незакрытые HTML-теги, из-за которых Telegram отклоняет пост."""
+    text = re.sub(r"<(?!/?(?:b|i)\b)[^>]*>", "", text)
+    if text.count("<b>") != text.count("</b>"):
+        text = text.replace("<b>", "").replace("</b>", "")
+    if text.count("<i>") != text.count("</i>"):
+        text = text.replace("<i>", "").replace("</i>", "")
+    return text
+
+
 def sanitize_russian_text(text):
     text = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06ff]+", "", text)
     text = re.sub(r"([А-Яа-яЁё]+)[A-Za-z]+([А-Яа-яЁё]*)", r"\1\2", text)
@@ -415,7 +425,7 @@ def call_gemini(prompt):
     for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
         for attempt in range(2):
             try:
-                url = f"{GEMINI_API_HOST}/{model_name}:generateContent"
+                url = f"{GEMINI_API_HOST}/v1beta/models/{model_name}:generateContent"
                 resp = requests.post(
                     url,
                     headers={
@@ -496,24 +506,27 @@ def generate_post(title, url, text, paragraphs, cat_name, saved_posts, wp_tags):
         if raw_ai:
             clean_text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", raw_ai)
             clean_text = sanitize_russian_text(clean_text)
+            clean_text = fix_telegram_html(clean_text)
             return build_hashtags_line(clean_text, cat_name, wp_tags, title)
 
     archived_text = saved_posts.get(url, "").strip()
     if archived_text and len(archived_text) > 80:
         polished = polish_archived_text(archived_text, title)
+        polished = fix_telegram_html(polished)
         return build_hashtags_line(polished, cat_name, wp_tags, title)
 
     raw_excerpt = "\n\n".join(paragraphs[:2]) if paragraphs else text[:600]
     raw_excerpt = sanitize_russian_text(raw_excerpt)
     excerpt = cut_to_complete_sentences(raw_excerpt, 580)
     base_post = f"🎬 <b>{title}</b>\n\n{excerpt}"
+    base_post = fix_telegram_html(base_post)
     return build_hashtags_line(base_post, cat_name, wp_tags, title)
 
 
 def trim_caption(text, link_footer, max_len=1010):
     available = max_len - len(link_footer)
     if len(text) <= available:
-        return text + link_footer
+        return fix_telegram_html(text) + link_footer
 
     lines = text.splitlines()
     tags_line = ""
@@ -526,10 +539,10 @@ def trim_caption(text, link_footer, max_len=1010):
     body_limit = available - len(tags_line)
     if body_limit > 120:
         trimmed_body = cut_to_complete_sentences(body, body_limit)
-        return trimmed_body + tags_line + link_footer
+        return fix_telegram_html(trimmed_body) + tags_line + link_footer
 
     trimmed = cut_to_complete_sentences(text, available)
-    return trimmed + link_footer
+    return fix_telegram_html(trimmed) + link_footer
 
 
 def html_to_plain_social_text(html_caption, article_url):
@@ -733,6 +746,7 @@ def main():
     post_body = generate_post(
         article["title"], article["url"], full_text, paragraphs, selected_cat, saved_posts, wp_tags
     )
+    post_body = fix_telegram_html(post_body)
 
     footer = f'\n\n👉 <a href="{article["url"]}">Читать статью на Filmeks.ru</a>'
     final_caption = trim_caption(post_body, footer)
