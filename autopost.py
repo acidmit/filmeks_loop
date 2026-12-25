@@ -666,11 +666,11 @@ def refresh_threads_token(token):
     return token
 
 def build_threads_text(html_caption, article_url):
-    """Готовит чистый текст для Threads без неработающих #хэштегов и строго до 500 символов."""
+    """Готовит чистый текст для Threads без строки с #хэштегами и строго до 500 символов."""
     plain = re.sub(r"<[^>]+>", "", html_caption).strip()
     lines = [l.strip() for l in plain.splitlines() if l.strip()]
 
-    # Убираем строку с #хэштегами — в Threads теги передаются отдельным полем topic_tag без решётки
+    # Полностью убираем строку с #хэштегами внизу поста
     if lines and lines[-1].startswith("#"):
         lines = lines[:-1]
 
@@ -681,46 +681,37 @@ def build_threads_text(html_caption, article_url):
     short_body = cut_to_complete_sentences(body, max_body_len)
     return f"{short_body}{footer}"[:500]
 
-def send_to_threads(html_caption, article_url, image_url, cat_name=""):
+def send_to_threads(html_caption, article_url, image_url):
     if not THREADS_ACCESS_TOKEN:
         return
 
     token = refresh_threads_token(THREADS_ACCESS_TOKEN)
     post_text = build_threads_text(html_caption, article_url)
 
-    # Формируем кликабельный топик-тег Threads без решётки и спецсимволов (максимум 50 символов)
-    clean_topic = re.sub(r"[^\w\sА-Яа-яЁё-]", "", cat_name or "Кино").strip()[:50]
-
     try:
         creation_id = None
         c_res = {}
         if image_url:
-            payload = {
-                "media_type": "IMAGE",
-                "image_url": image_url,
-                "text": post_text,
-                "access_token": token
-            }
-            if clean_topic:
-                payload["topic_tag"] = clean_topic
             c_res = requests.post(
                 f"{THREADS_API_HOST}/me/threads",
-                data=payload,
+                data={
+                    "media_type": "IMAGE",
+                    "image_url": image_url,
+                    "text": post_text,
+                    "access_token": token
+                },
                 timeout=20
             ).json()
             creation_id = c_res.get("id")
 
         if not creation_id:
-            payload = {
-                "media_type": "TEXT",
-                "text": post_text,
-                "access_token": token
-            }
-            if clean_topic:
-                payload["topic_tag"] = clean_topic
             c_res = requests.post(
                 f"{THREADS_API_HOST}/me/threads",
-                data=payload,
+                data={
+                    "media_type": "TEXT",
+                    "text": post_text,
+                    "access_token": token
+                },
                 timeout=20
             ).json()
             creation_id = c_res.get("id")
@@ -741,7 +732,7 @@ def send_to_threads(html_caption, article_url, image_url, cat_name=""):
         ).json()
 
         if "id" in pub_res:
-            print(f"Успешно опубликовано в Threads с топиком [{clean_topic}].", flush=True)
+            print("Успешно опубликовано в Threads со ссылкой на статью.", flush=True)
         else:
             print(f"Ошибка публикации Threads: {pub_res}", flush=True)
     except Exception as e:
@@ -898,7 +889,7 @@ def main():
     final_caption = trim_caption(post_body, footer)
 
     send_to_telegram(final_caption, image_url)
-    send_to_threads(post_body, article["url"], image_url, selected_cat)
+    send_to_threads(post_body, article["url"], image_url)
 
     social_text = html_to_plain_social_text(post_body, article["url"])
     send_to_vk(social_text, article["url"], image_url)
