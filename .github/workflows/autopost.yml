@@ -19,7 +19,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests beautifulsoup4
+        run: pip install requests beautifulsoup4 pillow
 
       - name: Run autopost script
         env:
@@ -27,6 +27,12 @@ jobs:
           CHAT_ID: ${{ secrets.CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          VK_GROUP_ID: ${{ secrets.VK_GROUP_ID }}
+          VK_ACCESS_TOKEN: ${{ secrets.VK_ACCESS_TOKEN }}
+          OK_GROUP_ID: ${{ secrets.OK_GROUP_ID }}
+          OK_APP_KEY: ${{ secrets.OK_APP_KEY }}
+          OK_SECRET_KEY: ${{ secrets.OK_SECRET_KEY }}
+          OK_ACCESS_TOKEN: ${{ secrets.OK_ACCESS_TOKEN }}
         run: python autopost.py
 
       - name: Save queue state
